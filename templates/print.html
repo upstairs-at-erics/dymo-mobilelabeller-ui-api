@@ -1,0 +1,215 @@
+{% extends 'base.html' %}
+{% block title %}Print · Barcode Labeller{% endblock %}
+{% block body %}
+<div class="d-flex align-items-center mb-3">
+  <h1 class="h4 mb-0">Print label</h1>
+  <span class="badge bg-success ms-3" title="{{ nav_printer.address }}">{{ nav_printer.name }}</span>
+  <button type="button" id="statusBtn" class="btn btn-sm btn-outline-secondary ms-2">Check status</button>
+  <span id="statusOut" class="small ms-2 text-muted"></span>
+</div>
+
+{% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
+{% if result %}
+<div class="alert alert-success py-2">
+  Printed <span class="font-monospace">{{ form.code }}</span>: {{ result.info.length_mm }} mm long on {{ result.info.width_mm }} mm tape.
+  {% if result.reply.reply %}<span class="small text-body-secondary font-monospace ms-2">reply {{ result.reply.reply }}</span>{% endif %}
+</div>
+{% endif %}
+
+<div class="row g-3">
+  <div class="col-lg-5">
+    <form method="post" action="/print" id="printForm" class="panel-card p-3">
+      <div class="mb-3">
+        <label class="form-label" for="code">Barcode</label>
+        <input class="form-control form-control-lg font-monospace" id="code" name="code" value="{{ form.code }}" required autofocus autocomplete="off" placeholder="e.g. TEST-1234">
+      </div>
+      <div class="row g-2 mb-3">
+        <div class="col-6">
+          <label class="form-label" for="width_mm">Tape width</label>
+          <select class="form-select" id="width_mm" name="width_mm">
+            {% for w in widths %}<option value="{{ w }}" {{ 'selected' if form.width_mm == w }}>{{ w }} mm</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-6">
+          <label class="form-label" for="type">Barcode type</label>
+          <select class="form-select" id="type" name="type">
+            {% for t in types %}<option value="{{ t }}" {{ 'selected' if form.type == t }}>{{ t }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="text">Caption <span class="text-muted small">(optional, default is the barcode)</span></label>
+        <input class="form-control" id="text" name="text" value="{{ form.text }}" autocomplete="off">
+        <div class="form-check mt-1">
+          <input class="form-check-input" type="checkbox" id="no_text" name="no_text" value="1" {{ 'checked' if form.no_text }}>
+          <label class="form-check-label" for="no_text">Hide text caption</label>
+        </div>
+      </div>
+      <div class="row g-2 mb-3">
+        <div class="col-4">
+          <label class="form-label" for="quiet_mm" title="White space on each end of the label">Side margin (mm)</label>
+          <input class="form-control" type="number" id="quiet_mm" name="quiet_mm" value="{{ form.quiet_mm }}" min="1" max="20" step="0.5">
+        </div>
+        <div class="col-4">
+          <label class="form-label" for="module_mm" title="Narrowest bar width">Bar width (mm)</label>
+          <input class="form-control" type="number" id="module_mm" name="module_mm" value="{{ form.module_mm }}" min="0.1" max="1" step="0.05">
+        </div>
+        <div class="col-4">
+          <label class="form-label" for="length_mm">Length (mm)</label>
+          <input class="form-control" type="number" id="length_mm" name="length_mm" value="{{ form.length_mm }}" min="5" max="300" step="1" placeholder="auto">
+        </div>
+      </div>
+      <p class="small text-muted mb-3">Defaults are the tight fit from the test print: 2.0 mm margin on each end, 0.25 mm bars, length fitted to the barcode. Leave length blank for auto.</p>
+      <div class="d-flex gap-2">
+        <button class="btn btn-outline-info" type="submit" name="action" value="preview" formnovalidate>Live preview</button>
+        <button class="btn btn-primary" type="submit" name="action" value="print">Print label</button>
+      </div>
+    </form>
+  </div>
+  <div class="col-lg-7">
+    <div class="panel-card p-3 mb-3">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="panel-label">Preview</span>
+        <span id="dims" class="small text-light opacity-75">{% if preview %}{{ preview.info.width_mm }} mm tape · {{ preview.info.length_mm }} mm long · {{ preview.info.lines }} lines{% endif %}</span>
+      </div>
+      <div id="previewBox" class="text-center py-2">
+        {% if preview %}
+          <img class="label-preview" alt="Label preview" src="data:image/png;base64,{{ preview.png }}">
+        {% else %}
+          <span class="text-muted small">Type a barcode and press Live preview.</span>
+        {% endif %}
+      </div>
+      <div id="previewErr" class="small text-danger mt-1"></div>
+    </div>
+
+    <div class="d-flex align-items-center mb-2">
+      <h2 class="h6 mb-0">Recent print jobs</h2>
+      <span id="live" class="badge bg-secondary ms-2">connecting…</span>
+      <a href="/logs" class="small ms-auto">Full log</a>
+    </div>
+    <table class="table table-striped table-sm">
+      <thead><tr><th>Time</th><th>From</th><th>Barcode</th><th>Type</th><th>Tape</th><th class="text-end">Length</th><th>Result</th></tr></thead>
+      <tbody id="rows">
+        {% for e in recent %}{{ log_row(e) }}{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% macro log_row(e) -%}
+<tr id="e{{ e.id }}">
+  <td>{{ e.time }}</td>
+  <td><span class="badge {{ 'bg-info text-dark' if e.source == 'UI' else 'bg-primary' }}">{{ e.source }}</span></td>
+  <td class="font-monospace">{{ e.code }}</td>
+  <td>{{ e.type }}</td>
+  <td>{{ e.width_mm }} mm</td>
+  <td class="text-end font-monospace">{{ e.length_mm }} mm</td>
+  <td><span class="badge {{ 'bg-success' if e.ok else 'bg-danger' }}" title="{{ e.result }}">{{ ('dry run' if e.dry_run else 'printed') if e.ok else 'error' }}</span></td>
+</tr>
+{%- endmacro %}
+
+{% block scripts %}
+<script>
+(function () {
+  const form = document.getElementById("printForm");
+  const box = document.getElementById("previewBox");
+  const dims = document.getElementById("dims");
+  const err = document.getElementById("previewErr");
+  let timer = null;
+  function livePreview() {
+    if (!form.code.value.trim()) return;
+    fetch("/preview", { method: "POST", body: new FormData(form) }).then(async function (r) {
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        err.textContent = j.error || "Preview failed.";
+        return;
+      }
+      err.textContent = "";
+      const blob = await r.blob();
+      const img = document.createElement("img");
+      img.className = "label-preview";
+      img.alt = "Label preview";
+      img.src = URL.createObjectURL(blob);
+      box.replaceChildren(img);
+      dims.textContent = form.width_mm.value + " mm tape · " + r.headers.get("X-Label-Length-Mm") + " mm long · " + r.headers.get("X-Label-Lines") + " lines";
+    });
+  }
+  form.addEventListener("input", function (ev) {
+    if (ev.submitter) return;
+    clearTimeout(timer);
+    timer = setTimeout(livePreview, 400);
+  });
+
+  document.getElementById("statusBtn").addEventListener("click", function () {
+    const out = document.getElementById("statusOut");
+    out.textContent = "checking…";
+    fetch("/printer/status", { method: "POST" }).then(function (r) { return r.json(); }).then(function (j) {
+      out.textContent = j.ok ? "printer replied (" + j.bytes + " bytes): " + j.status : "no reply: " + j.error;
+      out.className = "small ms-2 " + (j.ok ? "text-success" : "text-danger");
+    }).catch(function () { out.textContent = "status check failed"; });
+  });
+
+  const rows = document.getElementById("rows");
+  const live = document.getElementById("live");
+  form.addEventListener("submit", function (ev) {
+    const sub = ev.submitter || form.querySelector('button[value="print"]');
+    if (!sub || sub.value !== "print") return;
+    ev.preventDefault();
+    const origLabel = sub.textContent;
+    sub.disabled = true;
+    sub.replaceChildren();
+    const sp = document.createElement("span");
+    sp.className = "spinner-border spinner-border-sm me-2";
+    sp.setAttribute("role", "status");
+    sp.setAttribute("aria-hidden", "true");
+    sub.appendChild(sp);
+    sub.appendChild(document.createTextNode("Printing…"));
+    const fd = new FormData(form);
+    fd.set("action", "print");
+    fetch("/print", { method: "POST", body: fd, headers: { "X-Requested-With": "fetch" } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        sub.disabled = false;
+        sub.textContent = origLabel;
+        if (window.showToast) window.showToast(j.message || (j.ok ? "Printed." : "Print failed."), j.category || (j.ok ? "success" : "danger"));
+      })
+      .catch(function () {
+        sub.disabled = false;
+        sub.textContent = origLabel;
+        if (window.showToast) window.showToast("Print request failed.", "danger");
+      });
+  });
+
+  const stream = new EventSource("/stream");
+  window.addEventListener("pagehide", function () { stream.close(); });
+  window.addEventListener("beforeunload", function () { stream.close(); });
+  stream.onopen = function () { live.textContent = "listening"; live.className = "badge bg-success ms-2"; };
+  stream.onerror = function () { live.textContent = "reconnecting…"; live.className = "badge bg-warning ms-2"; };
+  stream.onmessage = function (event) {
+    const e = JSON.parse(event.data);
+    if (document.getElementById("e" + e.id)) return;
+    const tr = document.createElement("tr");
+    tr.id = "e" + e.id;
+    const cells = [e.time, e.source, e.code, e.type, e.width_mm + " mm", e.length_mm + " mm", ""];
+    cells.forEach(function (c, i) {
+      const td = document.createElement("td");
+      if (i === 2) td.className = "font-monospace";
+      if (i === 5) td.className = "text-end font-monospace";
+      if (i === 1 || i === 6) {
+        const b = document.createElement("span");
+        b.className = i === 1 ? "badge " + (e.source === "UI" ? "bg-info text-dark" : "bg-primary") : "badge " + (e.ok ? "bg-success" : "bg-danger");
+        b.textContent = i === 1 ? c : (e.ok ? (e.dry_run ? "dry run" : "printed") : "error");
+        b.title = i === 6 ? e.result : "";
+        td.appendChild(b);
+      } else td.textContent = c;
+      tr.appendChild(td);
+    });
+    rows.prepend(tr);
+    tr.classList.add("table-success");
+    setTimeout(function () { tr.classList.remove("table-success"); }, 2000);
+    while (rows.children.length > 10) rows.lastElementChild.remove();
+  };
+})();
+</script>
+{% endblock %}

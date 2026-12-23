@@ -1,0 +1,14 @@
+.git
+.gitignore
+.venv
+venv
+data
+__pycache__
+**/__pycache__
+*.pyc
+.env
+*.prn
+*.log
+output
+buildme.sh
+docker-compose*.yml

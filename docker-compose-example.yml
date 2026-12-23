@@ -1,0 +1,34 @@
+# Barcode Labeller - example Docker Compose configuration
+#
+# Copy this file to docker-compose.yml and set BIND (and image) for your host:
+#   cp docker-compose-example.yml docker-compose.yml
+#   docker compose up -d
+#
+# Uses host networking and the host BlueZ D-Bus socket so the container can
+# discover, pair and print to a Bluetooth DYMO MobileLabeler.
+
+services:
+  barcode-labeller:
+    image: your-registry.example.com/barcode-labeller/app:latest
+    # Or build locally instead of pulling from a registry:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    container_name: barcode-labeller
+    restart: unless-stopped
+    network_mode: host
+    user: "1000:1000"
+    environment:
+      BIND: "127.0.0.1"        # Set to your host LAN or VPN IP
+      PORT: "8096"
+      AUTO_RELOAD: "0"         # Set to 1 with ./:/app mounted for development
+      TZ: "UTC"
+    volumes:
+      - ./data:/app/data
+      - /run/dbus:/run/dbus
+    healthcheck:
+      test: ["CMD", "/opt/venv/bin/python", "-c", "import os, urllib.request; urllib.request.urlopen(f'http://{os.environ.get("BIND", "127.0.0.1")}:{os.environ.get("PORT", "8096")}/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

@@ -1,0 +1,287 @@
+{% extends 'base.html' %}
+{% block title %}Discover &amp; Pair · Barcode Labeller{% endblock %}
+{% block body %}
+<div class="d-flex align-items-center mb-3 flex-wrap gap-2">
+  <h1 class="h4 mb-0">Discover &amp; Pair</h1>
+  <div class="ms-auto d-flex align-items-center gap-2">
+    <button type="button" id="showAllBtn" class="btn btn-sm {{ 'btn-secondary' if show_all else 'btn-outline-secondary' }}" aria-pressed="{{ 'true' if show_all else 'false' }}" title="Toggle showing ignored devices">Show all</button>
+    <button type="button" id="scanBtn" class="btn btn-sm btn-primary">Scan for printers</button>
+  </div>
+</div>
+
+{% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
+
+<div class="panel-card p-3 mb-3">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+      <div class="panel-label">Selected printer</div>
+      {% if selected %}
+        <span class="fs-5 fw-semibold">{{ selected.name }}</span>
+        <span class="font-monospace text-light opacity-75 ms-2">{{ selected.address }}</span>
+        <span class="badge {{ 'bg-success' if selected.paired else 'bg-warning text-dark' }} ms-2">{{ 'paired' if selected.paired else 'not paired' }}</span>
+      {% else %}
+        <span class="text-muted">None yet. Pick the DYMO MobileLabeler below.</span>
+      {% endif %}
+    </div>
+    {% if selected %}
+    <div class="d-flex gap-2 align-items-center">
+      <button type="button" id="statusBtn" class="btn btn-sm btn-outline-secondary">Check status</button>
+      <form method="post" action="/discover/forget" class="d-inline" onsubmit="return confirm('Clear and unpair this printer from Bluetooth?');">
+        <button class="btn btn-sm btn-outline-danger">Clear</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+  <div id="statusOut" class="small mt-2 font-monospace"></div>
+</div>
+
+<div id="scanOut" class="small text-muted mb-2">{% if scanned %}Scan finished.{% else %}Showing already-paired devices.{% endif %}{% if hidden_count %} ({{ hidden_count }} ignored hidden){% endif %}</div>
+<table class="table table-striped table-sm align-middle">
+  <thead><tr><th style="width:3rem">#</th><th>Name</th><th>Address</th><th class="text-end">Signal</th><th>Status</th><th></th></tr></thead>
+  <tbody id="devRows">
+    {% for d in devices %}
+    <tr data-address="{{ d.address }}" class="{{ 'opacity-50' if d.ignored else '' }}">
+      <td>{{ loop.index }}</td>
+      <td>{{ d.name }} {% if d.likely_printer %}<span class="badge bg-info text-dark">printer?</span>{% endif %}</td>
+      <td class="font-monospace">{{ d.address }}</td>
+      <td class="text-end font-monospace">{{ d.rssi if d.rssi is not none else '—' }}</td>
+      <td>
+        {% if d.connected %}<span class="badge bg-success">connected</span>
+        {% elif d.paired %}<span class="badge bg-secondary">paired</span>{% endif %}
+        {% if d.trusted %}<span class="badge bg-secondary">trusted</span>{% endif %}
+        {% if d.ignored %}<span class="badge bg-dark border border-secondary text-muted">ignored</span>{% endif %}
+      </td>
+      <td class="text-end text-nowrap">
+        <form method="post" action="/discover/pair" class="d-inline">
+          <input type="hidden" name="address" value="{{ d.address }}">
+          <input type="hidden" name="name" value="{{ d.name }}">
+          <button class="btn btn-sm {{ 'btn-success' if d.paired else 'btn-outline-primary' }}">{{ 'Select' if d.paired else 'Pair &amp; select' }}</button>
+        </form>
+        {% if d.paired %}
+        <form method="post" action="/discover/unpair" class="d-inline ms-1" onsubmit="return confirm('Unpair {{ d.name }} from Bluetooth?');">
+          <input type="hidden" name="address" value="{{ d.address }}">
+          <input type="hidden" name="name" value="{{ d.name }}">
+          <button class="btn btn-sm btn-outline-danger">Unpair</button>
+        </form>
+        {% endif %}
+        {% if d.ignored %}
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-1 js-unignore" data-address="{{ d.address }}" data-name="{{ d.name }}">Unignore</button>
+        {% else %}
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-1 js-ignore" data-address="{{ d.address }}" data-name="{{ d.name }}">Ignore</button>
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="text-muted">No paired devices. Switch the printer on and press Scan for printers.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="small text-muted">Pairing uses the printer's fixed PIN 0000.<br>If the MobileLabeler is connected to any other node such as a desk PC or iPad, disconnect it there first.</p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const btn = document.getElementById("scanBtn");
+  const showAllBtn = document.getElementById("showAllBtn");
+  const out = document.getElementById("scanOut");
+  const rows = document.getElementById("devRows");
+  let showAll = showAllBtn.getAttribute("aria-pressed") === "true";
+  let lastScanDevices = null;
+  const scanLabel = btn.textContent;
+
+  function renderShowAllBtn() {
+    showAllBtn.className = "btn btn-sm " + (showAll ? "btn-secondary" : "btn-outline-secondary");
+    showAllBtn.setAttribute("aria-pressed", showAll ? "true" : "false");
+  }
+
+  function setScanning(on) {
+    btn.disabled = on;
+    btn.replaceChildren();
+    if (on) {
+      const sp = document.createElement("span");
+      sp.className = "spinner-border spinner-border-sm me-2";
+      sp.setAttribute("role", "status");
+      sp.setAttribute("aria-hidden", "true");
+      btn.appendChild(sp);
+      btn.appendChild(document.createTextNode("Scanning…"));
+    } else {
+      btn.textContent = scanLabel;
+    }
+  }
+
+  function renderDevices(list, hiddenCount) {
+    rows.replaceChildren();
+    const visible = list.filter(function (d) { return showAll || !d.ignored; });
+    const hidden = typeof hiddenCount === "number" ? hiddenCount : (list.length - visible.length);
+    out.className = "small text-muted mb-2";
+    out.textContent = "Found " + visible.length + " device" + (visible.length === 1 ? "" : "s") + "." + (hidden > 0 && !showAll ? " (" + hidden + " ignored hidden)" : "");
+    if (!visible.length) {
+      const tr = rows.insertRow(); const td = tr.insertCell(); td.colSpan = 6; td.className = "text-muted";
+      td.textContent = "No visible devices found. Is the printer awake?";
+      return;
+    }
+    visible.forEach(function (d, i) {
+      const tr = rows.insertRow();
+      tr.dataset.address = d.address;
+      if (d.ignored) tr.className = "opacity-50";
+      tr.insertCell().textContent = i + 1;
+      const name = tr.insertCell(); name.textContent = d.name + " ";
+      if (d.likely_printer) { const b = document.createElement("span"); b.className = "badge bg-info text-dark"; b.textContent = "printer?"; name.appendChild(b); }
+      const addr = tr.insertCell(); addr.className = "font-monospace"; addr.textContent = d.address;
+      const rssi = tr.insertCell(); rssi.className = "text-end font-monospace"; rssi.textContent = d.rssi == null ? "—" : d.rssi;
+      const st = tr.insertCell();
+      [["connected", d.connected, "bg-success"], ["paired", d.paired && !d.connected, "bg-secondary"], ["trusted", d.trusted, "bg-secondary"]].forEach(function (x) {
+        if (x[1]) { const b = document.createElement("span"); b.className = "badge " + x[2] + " me-1"; b.textContent = x[0]; st.appendChild(b); }
+      });
+      if (d.ignored) {
+        const b = document.createElement("span"); b.className = "badge bg-dark border border-secondary text-muted"; b.textContent = "ignored"; st.appendChild(b);
+      }
+      const act = tr.insertCell(); act.className = "text-end text-nowrap";
+      const f = document.createElement("form"); f.method = "post"; f.action = "/discover/pair"; f.className = "d-inline";
+      [["address", d.address], ["name", d.name]].forEach(function (kv) { const h = document.createElement("input"); h.type = "hidden"; h.name = kv[0]; h.value = kv[1]; f.appendChild(h); });
+      const b = document.createElement("button"); b.className = "btn btn-sm " + (d.paired ? "btn-success" : "btn-outline-primary"); b.textContent = d.paired ? "Select" : "Pair & select";
+      f.appendChild(b); act.appendChild(f);
+      if (d.paired) {
+        const uf = document.createElement("form"); uf.method = "post"; uf.action = "/discover/unpair"; uf.className = "d-inline ms-1";
+        uf.onsubmit = function () { return confirm("Unpair " + d.name + " from Bluetooth?"); };
+        [["address", d.address], ["name", d.name]].forEach(function (kv) { const h = document.createElement("input"); h.type = "hidden"; h.name = kv[0]; h.value = kv[1]; uf.appendChild(h); });
+        const ub = document.createElement("button"); ub.className = "btn btn-sm btn-outline-danger"; ub.textContent = "Unpair";
+        uf.appendChild(ub); act.appendChild(uf);
+      }
+      const ib = document.createElement("button");
+      ib.type = "button";
+      ib.className = "btn btn-sm btn-outline-secondary ms-1 " + (d.ignored ? "js-unignore" : "js-ignore");
+      ib.dataset.address = d.address;
+      ib.dataset.name = d.name;
+      ib.textContent = d.ignored ? "Unignore" : "Ignore";
+      act.appendChild(ib);
+    });
+  }
+
+  showAllBtn.addEventListener("click", function () {
+    showAllBtn.disabled = true;
+    fetch("/discover/show-all", { method: "POST", headers: { "X-Requested-With": "fetch" } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        showAllBtn.disabled = false;
+        if (!j.ok) return;
+        showAll = !!j.show_all;
+        renderShowAllBtn();
+        if (lastScanDevices) {
+          // If turning Show all on after a scan that filtered server-side, reload page or re-render
+          if (showAll) window.location.reload();
+          else renderDevices(lastScanDevices);
+        } else {
+          window.location.reload();
+        }
+      })
+      .catch(function () { showAllBtn.disabled = false; });
+  });
+
+  rows.addEventListener("click", function (ev) {
+    const b = ev.target.closest(".js-ignore, .js-unignore");
+    if (!b) return;
+    const isIgnore = b.classList.contains("js-ignore");
+    const addr = b.dataset.address;
+    const name = b.dataset.name || addr;
+    b.disabled = true;
+    const fd = new FormData();
+    fd.append("address", addr);
+    fd.append("name", name);
+    fetch(isIgnore ? "/discover/ignore" : "/discover/unignore", {
+      method: "POST", body: fd, headers: { "X-Requested-With": "fetch" }
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) { b.disabled = false; return; }
+      if (lastScanDevices) {
+        lastScanDevices.forEach(function (d) { if (d.address.toUpperCase() === addr.toUpperCase()) d.ignored = isIgnore; });
+        renderDevices(lastScanDevices);
+      } else {
+        const tr = b.closest("tr");
+        if (isIgnore && !showAll) {
+          tr.remove();
+          Array.from(rows.children).forEach(function (r, idx) { if (r.cells.length > 1) r.cells[0].textContent = idx + 1; });
+        } else {
+          window.location.reload();
+        }
+      }
+    }).catch(function () { b.disabled = false; });
+  });
+
+  btn.addEventListener("click", function () {
+    setScanning(true);
+    out.className = "small text-muted mb-2";
+    out.textContent = "Scanning for about 8 seconds…";
+    const fd = new FormData(); fd.append("seconds", "8");
+    fetch("/discover/scan", { method: "POST", body: fd, headers: { "X-Requested-With": "fetch" } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        setScanning(false);
+        if (!j.ok) { out.textContent = j.error; out.className = "small text-danger mb-2"; return; }
+        lastScanDevices = j.devices;
+        renderDevices(j.devices, j.hidden_count);
+      })
+      .catch(function () { setScanning(false); out.textContent = "Scan failed."; });
+  });
+
+  document.addEventListener("submit", function (ev) {
+    const form = ev.target;
+    if (!form || !form.action) return;
+    let label = null;
+    if (form.action.endsWith("/discover/pair")) {
+      const btnEl = form.querySelector("button");
+      label = btnEl && btnEl.textContent.indexOf("Pair") !== -1 ? "Pairing…" : "Selecting…";
+    } else if (form.action.endsWith("/discover/unpair")) {
+      label = "Unpairing…";
+    } else if (form.action.endsWith("/discover/forget")) {
+      label = "Clearing…";
+    }
+    if (!label) return;
+    const btnEl = form.querySelector("button");
+    if (!btnEl) return;
+    btnEl.disabled = true;
+    btnEl.replaceChildren();
+    const sp = document.createElement("span");
+    sp.className = "spinner-border spinner-border-sm me-2";
+    sp.setAttribute("role", "status");
+    sp.setAttribute("aria-hidden", "true");
+    btnEl.appendChild(sp);
+    btnEl.appendChild(document.createTextNode(label));
+  });
+
+  const sb = document.getElementById("statusBtn");
+  if (sb) {
+    const sbLabel = sb.textContent;
+    function setChecking(on) {
+      sb.disabled = on;
+      sb.replaceChildren();
+      if (on) {
+        const sp = document.createElement("span");
+        sp.className = "spinner-border spinner-border-sm me-2";
+        sp.setAttribute("role", "status");
+        sp.setAttribute("aria-hidden", "true");
+        sb.appendChild(sp);
+        sb.appendChild(document.createTextNode("Checking…"));
+      } else {
+        sb.textContent = sbLabel;
+      }
+    }
+    sb.addEventListener("click", function () {
+      const o = document.getElementById("statusOut");
+      setChecking(true);
+      o.className = "small mt-2 font-monospace text-muted";
+      o.textContent = "Checking printer status…";
+      fetch("/printer/status", { method: "POST" }).then(function (r) { return r.json(); }).then(function (j) {
+        setChecking(false);
+        o.textContent = j.ok ? "Printer replied (" + j.bytes + " bytes): " + j.status : "No reply: " + j.error;
+        o.className = "small mt-2 font-monospace " + (j.ok ? "text-success" : "text-danger");
+      }).catch(function () {
+        setChecking(false);
+        o.className = "small mt-2 font-monospace text-danger";
+        o.textContent = "status check failed";
+      });
+    });
+  }
+})();
+</script>
+{% endblock %}

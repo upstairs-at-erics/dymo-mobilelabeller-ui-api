@@ -1,0 +1,72 @@
+{% extends 'base.html' %}
+{% block title %}API · Barcode Labeller{% endblock %}
+{% block body %}
+<h1 class="h4 mb-3">Print API</h1>
+
+<div class="panel-card p-3 mb-3">
+  <div class="panel-label mb-1">API key</div>
+  {% if key %}
+    <div class="input-group mb-2" style="max-width: 40rem;">
+      <input class="form-control font-monospace" id="keyVal" type="password" value="{{ key }}" readonly>
+      <button class="btn btn-outline-secondary" type="button" id="showKey">Show</button>
+      <button class="btn btn-outline-info" type="button" data-copy="keyVal">Copy</button>
+    </div>
+    <p class="small text-muted">Give this key to the sending system. It is stored in <span class="font-monospace">data/state.json</span>.</p>
+  {% else %}
+    <p class="text-muted">No API key yet. The print API refuses every request until you generate one.</p>
+  {% endif %}
+  <div class="d-flex gap-2">
+    <form method="post" action="/api/key/generate" {% if key %}onsubmit="return confirm('Generate a new key? The current key will stop working.');"{% endif %}>
+      <button class="btn btn-primary btn-sm">{{ 'Regenerate key' if key else 'Generate key' }}</button>
+    </form>
+    {% if key %}
+    <form method="post" action="/api/key/revoke" onsubmit="return confirm('Revoke the API key?');">
+      <button class="btn btn-outline-danger btn-sm">Revoke key</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<h2 class="h6">Send a barcode to print</h2>
+<pre class="panel-card p-3"><code id="curlPrint">curl -X POST http://{{ host }}/api/print \
+  -H "X-API-Key: {{ key or '&lt;API key&gt;' }}" \
+  -H "Content-Type: application/json" \
+  -d '{"code": "TEST-1234", "caption": "Shelf A1", "width_mm": 24, "type": "code128", "quiet_mm": 2.0}'</code></pre>
+<button class="btn btn-sm btn-outline-info mb-3" type="button" data-copy="curlPrint">Copy</button>
+
+<h2 class="h6">Check the printer</h2>
+<pre class="panel-card p-3"><code id="curlStatus">curl http://{{ host }}/api/status -H "Authorization: Bearer {{ key or '&lt;API key&gt;' }}"</code></pre>
+
+<table class="table table-sm">
+  <thead><tr><th>Field</th><th>Default</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td class="font-monospace">code</td><td>required</td><td>Barcode value (<span class="font-monospace">value</span> is also accepted)</td></tr>
+    <tr><td class="font-monospace">caption</td><td>the barcode</td><td>Optional caption printed beside the barcode (<span class="font-monospace">text</span> also accepted)</td></tr>
+    <tr><td class="font-monospace">no_text</td><td>false</td><td>Hide the caption (<span class="font-monospace">no_caption</span> also accepted)</td></tr>
+    <tr><td class="font-monospace">width_mm</td><td>24</td><td>Tape width: 24, 19, 12, 9 or 6 (<span class="font-monospace">width</span> also accepted)</td></tr>
+    <tr><td class="font-monospace">type</td><td>code128</td><td>code128, code39, ean13, ean8, upca, itf (<span class="font-monospace">barcode_type</span> also accepted)</td></tr>
+    <tr><td class="font-monospace">quiet_mm</td><td>2.0</td><td>White margin on each end in mm, min 1.0 (<span class="font-monospace">margin_mm</span> / <span class="font-monospace">margins</span> also accepted)</td></tr>
+    <tr><td class="font-monospace">length_mm</td><td>auto</td><td>Fixed label length in mm; blank auto-fits the barcode (<span class="font-monospace">length</span> also accepted)</td></tr>
+    <tr><td class="font-monospace">module_mm</td><td>0.25</td><td>Narrowest bar width in mm</td></tr>
+    <tr><td class="font-monospace">dry_run</td><td>false</td><td>Render and report the size without printing</td></tr>
+  </tbody>
+</table>
+<p class="small text-muted">Send the key as <span class="font-monospace">X-API-Key</span> or <span class="font-monospace">Authorization: Bearer</span>. <span class="font-monospace">GET /api/health</span> needs no key.</p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById("showKey")?.addEventListener("click", function () {
+  const k = document.getElementById("keyVal");
+  k.type = k.type === "password" ? "text" : "password";
+  this.textContent = k.type === "password" ? "Show" : "Hide";
+});
+document.querySelectorAll("[data-copy]").forEach(function (b) {
+  b.addEventListener("click", function () {
+    const el = document.getElementById(b.dataset.copy);
+    const text = el.value !== undefined ? el.value : el.textContent;
+    navigator.clipboard.writeText(text).then(function () { const t = b.textContent; b.textContent = "Copied"; setTimeout(function () { b.textContent = t; }, 1200); });
+  });
+});
+</script>
+{% endblock %}

@@ -1,8 +1,0 @@
-DYMO MobileLabeler F8:5A:00:00:58:01 - read-only probe
-
-=== Channel 3 (MLS DataPort) ===
-  connected in 3.7s
-  spontaneous data (3s listen): (nothing)
-  ESC A (1b 41) -> (nothing)
-  ESC V (1b 56) -> (nothing)
-  ESC @ + ESC A (1b 40 1b 41) -> (nothing)

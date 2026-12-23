@@ -1,0 +1,15 @@
+# Local state (selected printer and API key) - never commit
+data/
+
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+
+# Driver payloads and logs
+*.prn
+*.log
+output/
+docker-compose.yml
+buildme.sh
