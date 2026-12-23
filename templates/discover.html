@@ -35,9 +35,15 @@
   <div id="statusOut" class="small mt-2 font-monospace"></div>
 </div>
 
-<div id="scanOut" class="small text-muted mb-2">{% if scanned %}Scan finished.{% else %}Showing already-paired devices.{% endif %}{% if hidden_count %} ({{ hidden_count }} ignored hidden){% endif %}</div>
-<table class="table table-striped table-sm align-middle">
-  <thead><tr><th style="width:3rem">#</th><th>Name</th><th>Address</th><th class="text-end">Signal</th><th>Status</th><th></th></tr></thead>
+<div class="card bg-body-tertiary border-secondary-subtle rounded-4 shadow-sm overflow-hidden mb-3">
+  <div class="card-header bg-transparent border-secondary-subtle py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h2 class="h6 fw-bold mb-0">Bluetooth devices</h2>
+    <div id="scanOut" class="small text-body-secondary">{% if scanned %}Scan finished.{% else %}Showing already-paired devices.{% endif %}{% if hidden_count %} ({{ hidden_count }} ignored hidden){% endif %}</div>
+  </div>
+  <div class="card-body px-4 py-4">
+    <div class="table-responsive">
+      <table class="table table-sm table-striped align-middle mb-0">
+        <thead><tr class="small text-body-secondary"><th style="width:3rem">#</th><th>Name</th><th>Address</th><th class="text-end">Signal</th><th>Status</th><th></th></tr></thead>
   <tbody id="devRows">
     {% for d in devices %}
     <tr data-address="{{ d.address }}" class="{{ 'opacity-50' if d.ignored else '' }}">
@@ -74,8 +80,11 @@
     {% else %}
     <tr><td colspan="6" class="text-muted">No paired devices. Switch the printer on and press Scan for printers.</td></tr>
     {% endfor %}
-  </tbody>
-</table>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
 <p class="small text-muted">Pairing uses the printer's fixed PIN 0000.<br>If the MobileLabeler is connected to any other node such as a desk PC or iPad, disconnect it there first.</p>
 {% endblock %}
 
@@ -273,12 +282,34 @@
       o.textContent = "Checking printer status…";
       fetch("/printer/status", { method: "POST" }).then(function (r) { return r.json(); }).then(function (j) {
         setChecking(false);
-        o.textContent = j.ok ? "Printer replied (" + j.bytes + " bytes): " + j.status : "No reply: " + j.error;
-        o.className = "small mt-2 font-monospace " + (j.ok ? "text-success" : "text-danger");
+        o.replaceChildren();
+        o.className = "d-flex flex-wrap align-items-center gap-1 small mt-2";
+        if (j.ok) {
+          const rawTip = "Raw reply (" + j.bytes + " bytes): " + j.status;
+          (j.badges || [{ label: j.summary || "Ready", tone: "success" }]).forEach(function (b) {
+            const el = document.createElement("span");
+            el.className = "badge text-bg-" + (b.tone || "secondary");
+            el.textContent = b.label;
+            el.title = rawTip;
+            o.appendChild(el);
+          });
+        } else {
+          const el = document.createElement("span");
+          el.className = "badge text-bg-danger";
+          el.textContent = "No reply";
+          o.appendChild(el);
+          if (j.error) {
+            const txt = document.createElement("span");
+            txt.className = "text-danger";
+            txt.textContent = j.error;
+            o.appendChild(txt);
+          }
+        }
       }).catch(function () {
         setChecking(false);
-        o.className = "small mt-2 font-monospace text-danger";
-        o.textContent = "status check failed";
+        o.replaceChildren();
+        o.className = "small mt-2 text-danger";
+        o.textContent = "Status check failed";
       });
     });
   }

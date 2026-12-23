@@ -9,7 +9,7 @@
     <button class="btn btn-sm btn-outline-danger">Clear log</button>
   </form>
 </div>
-<p class="small text-muted">Every barcode printed from the Print page or sent to the print API, newest first. Saved to disk (last {{ keep }} jobs) so it survives refreshes, restarts and reboots.</p>
+<p class="small text-muted">Every barcode printed from the Print page or sent to the print API, newest first.<br>Saved to disk (last {{ keep }} jobs) so it survives refreshes, restarts and reboots.</p>
 
 <div id="latestCard" class="panel-card px-3 py-2 mb-3">
   <div class="d-flex justify-content-between align-items-center mb-1">
@@ -18,30 +18,40 @@
   </div>
   <div id="latest" class="fs-4 fw-bold font-monospace">{{ latest.code if latest else '—' }}</div>
   <div class="small text-light opacity-75">
-    <span id="latestMeta">{% if latest %}{{ latest.source }} · {{ latest.type }} · {{ latest.width_mm }} mm tape · {{ latest.length_mm }} mm long · {{ latest.time }}{% endif %}</span>
+    <span id="latestMeta">{% if latest %}{{ latest.source }} · {{ template_labels.get(latest.template or 'barcode', latest.template) }}{{ (' · ' ~ latest.type) if (latest.template or 'barcode') in ('barcode', 'asset-tag') }} · {{ latest.width_mm }} mm tape · {{ latest.length_mm }} mm long · {{ latest.time }}{% endif %}</span>
   </div>
 </div>
 
-<div class="small text-muted mb-2"><span id="count">{{ entries|length }}</span> job{{ '' if entries|length == 1 else 's' }}</div>
-<table class="table table-striped table-sm">
-  <thead>
-    <tr><th style="width:12rem">Time</th><th>From</th><th>Barcode</th><th>Type</th><th>Tape</th><th class="text-end">Length</th><th>Result</th><th class="text-end">ms</th></tr>
-  </thead>
+<div class="card bg-body-tertiary border-secondary-subtle rounded-4 shadow-sm overflow-hidden mb-3">
+  <div class="card-header bg-transparent border-secondary-subtle py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h2 class="h6 fw-bold mb-0">Print history</h2>
+    <span class="small text-body-secondary"><span id="count">{{ entries|length }}</span> job{{ '' if entries|length == 1 else 's' }}</span>
+  </div>
+  <div class="card-body px-4 py-4">
+    <div class="table-responsive">
+      <table class="table table-sm table-striped align-middle mb-0" style="white-space: nowrap;">
+        <thead>
+          <tr class="small text-body-secondary"><th style="width:12rem">Time</th><th>From</th><th>Label</th><th>Template</th><th>Type</th><th>Tape</th><th class="text-end">Length</th><th>Result</th><th class="text-end">ms</th></tr>
+        </thead>
   <tbody id="rows">
     {% for e in entries %}
     <tr id="e{{ e.id }}">
       <td>{{ e.time }}</td>
       <td><span class="badge {{ 'bg-info text-dark' if e.source == 'UI' else 'bg-primary' }}">{{ e.source }}</span></td>
       <td class="font-monospace">{{ e.code }}</td>
-      <td>{{ e.type }}</td>
+      <td>{{ template_labels.get(e.template or 'barcode', e.template) }}</td>
+      <td>{{ e.type if (e.template or 'barcode') in ('barcode', 'asset-tag') else '—' }}</td>
       <td>{{ e.width_mm }} mm</td>
       <td class="text-end font-monospace">{{ e.length_mm }} mm</td>
       <td><span class="badge {{ 'bg-success' if e.ok else 'bg-danger' }}" title="{{ e.result }}">{{ ('dry run' if e.dry_run else 'printed') if e.ok else 'error' }}</span> <span class="small text-muted">{{ '' if e.ok or e.result == 'error' else e.result }}</span></td>
       <td class="text-end font-monospace">{{ e.ms if e.ms is not none else '' }}</td>
     </tr>
     {% endfor %}
-  </tbody>
-</table>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -52,6 +62,10 @@
   const stream = new EventSource("/stream");
   window.addEventListener("pagehide", function () { stream.close(); });
   window.addEventListener("beforeunload", function () { stream.close(); });
+  document.addEventListener("click", function (ev) {
+    const a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+    if (a && !a.target && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey) { stream.close(); }
+  }, true);
   stream.onopen = function () { live.textContent = "listening"; live.className = "badge bg-success ms-3"; };
   stream.onerror = function () { live.textContent = "reconnecting…"; live.className = "badge bg-warning ms-3"; };
   function td(text, cls) { const t = document.createElement("td"); if (cls) t.className = cls; t.textContent = text; return t; }
@@ -62,13 +76,16 @@
     const resText = e.ok ? (e.dry_run ? "dry run" : "printed") : "error";
     const resCls = e.ok ? "bg-success" : "bg-danger";
     document.getElementById("latest").textContent = e.code;
-    document.getElementById("latestMeta").textContent = e.source + " · " + e.type + " · " + e.width_mm + " mm tape · " + e.length_mm + " mm long · " + e.time;
+    const et = e.template || "barcode";
+    const tnames = {{ template_labels | tojson }};
+    document.getElementById("latestMeta").textContent = e.source + " · " + (tnames[et] || et) + ((et === "barcode" || et === "asset-tag") ? " · " + e.type : "") + " · " + e.width_mm + " mm tape · " + e.length_mm + " mm long · " + e.time;
     const lr = document.getElementById("latestRes"); lr.textContent = resText; lr.className = "badge " + resCls;
     const tr = document.createElement("tr"); tr.id = "e" + e.id;
     tr.appendChild(td(e.time));
     tr.appendChild(badgeTd(e.source, e.source === "UI" ? "bg-info text-dark" : "bg-primary"));
     tr.appendChild(td(e.code, "font-monospace"));
-    tr.appendChild(td(e.type));
+    tr.appendChild(td(tnames[et] || et));
+    tr.appendChild(td((et === "barcode" || et === "asset-tag") ? e.type : "—"));
     tr.appendChild(td(e.width_mm + " mm"));
     tr.appendChild(td(e.length_mm + " mm", "text-end font-monospace"));
     const r = badgeTd(resText, resCls, e.result);

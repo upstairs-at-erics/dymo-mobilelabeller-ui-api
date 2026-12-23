@@ -4,11 +4,13 @@
 No login on the web UI. No database: the selected printer and the API key live in data/state.json,
 and the running log of print jobs is kept in memory only.
 
-Pages:  / (Print, redirects to /discover until a printer is selected), /discover, /api, /logs
+Pages:  / (Print, redirects to /discover until a printer is selected), /dashboard, /discover, /api, /logs
 API:    GET /api/health, GET /api/status, POST /api/print   (status and print need the API key)
 """
 import base64
+import datetime
 import io
+import math
 import os
 import platform
 import threading
@@ -37,6 +39,16 @@ APP_META = {
 
 WIDTHS = (24, 19, 12, 9, 6)
 TYPES = ("code128", "code39", "ean13", "ean8", "upca", "itf")
+TEMPLATES = dl.TEMPLATES
+TEMPLATE_LABELS = {"barcode": "Barcode", "bold-text": "Bold text", "bold-text-caption": "Bold text + caption",
+                   "asset-tag": "Asset tag"}
+TEMPLATE_ALIASES = {
+    "barcode": "barcode", "barcode-only": "barcode", "barcode-caption": "barcode", "default": "barcode",
+    "bold-text": "bold-text", "bold-text-only": "bold-text", "bold": "bold-text", "text": "bold-text",
+    "text-only": "bold-text", "bold-text-caption": "bold-text-caption", "bold-caption": "bold-text-caption",
+    "title-caption": "bold-text-caption", "asset-tag": "asset-tag", "asset": "asset-tag", "asset-label": "asset-tag",
+}
+MAX_TEXT = 120
 DEFAULTS = {"width_mm": 24, "type": "code128", "quiet_mm": 2.0, "module_mm": 0.25}
 print_lock = threading.Lock()
 
@@ -65,7 +77,34 @@ def _bool(v) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _s(v) -> str:
+    return "" if v is None else str(v).strip()
+
+
+def _first(src, *keys) -> str:
+    for k in keys:
+        v = _s(src.get(k))
+        if v:
+            return v
+    return ""
+
+
+def parse_template(src) -> str:
+    raw = _first(src, "template", "label_template")
+    if not raw:
+        return "barcode"
+    key = raw.lower().replace("_", "-").replace(" ", "-")
+    while "--" in key:
+        key = key.replace("--", "-")
+    if key not in TEMPLATE_ALIASES:
+        raise BadInput("template must be one of " + ", ".join(TEMPLATES) + ".")
+    return TEMPLATE_ALIASES[key]
+
+
 def parse_job(src) -> dict:
+    template = parse_template(src)
+    if template != "barcode":
+        return parse_template_job(src, template)
     code = src.get("code", src.get("value", ""))
     code = "" if code is None else str(code).strip()
     if not code:
@@ -101,12 +140,88 @@ def parse_job(src) -> dict:
         "module_mm": _num(src, "module_mm", DEFAULTS["module_mm"], 0.1, 1.0),
         "length_mm": _num(src, len_key, None, 5.0, 300.0),
         "dry_run": _bool(src.get("dry_run", False)),
+        "template": "barcode",
+    }
+
+
+def parse_template_job(src, template: str) -> dict:
+    """Parse a job for bold-text, bold-text-caption or asset-tag."""
+    raw_width = src.get("width_mm")
+    if raw_width in (None, ""):
+        raw_width = src.get("width")
+    try:
+        width = int(raw_width if raw_width not in (None, "") else DEFAULTS["width_mm"])
+    except (TypeError, ValueError):
+        raise BadInput("width_mm must be a number.")
+    if width not in WIDTHS:
+        raise BadInput("width_mm must be one of 24, 19, 12, 9, 6.")
+    btype = str(src.get("type") or src.get("barcode_type") or DEFAULTS["type"]).lower()
+    if btype not in TYPES:
+        raise BadInput("type must be one of " + ", ".join(TYPES) + ".")
+    quiet_key = next((k for k in ("quiet_mm", "margin_mm", "margins", "margin") if src.get(k) not in (None, "")), "quiet_mm")
+    len_key = next((k for k in ("length_mm", "length") if src.get(k) not in (None, "")), "length_mm")
+
+    code = _first(src, "code", "value", "data", "barcode")
+    line1 = line2 = ""
+    if template == "bold-text":
+        line1 = _first(src, "text", "maintext", "title", "line1", "data", "value", "code", "caption")
+        if not line1:
+            raise BadInput("Enter the text to print.")
+    elif template == "bold-text-caption":
+        line1 = _first(src, "text", "maintext", "title", "line1", "data", "value", "code")
+        line2 = _first(src, "caption", "line2", "subtitle", "subcaption")
+        if not line1 and line2:
+            line1, line2 = line2, ""
+        if not line1:
+            raise BadInput("Enter the bold text (line 1).")
+    else:  # asset-tag
+        if not code:
+            raise BadInput("Enter a barcode value.")
+        line1 = _first(src, "title", "line1", "caption", "text")
+        line2 = _first(src, "line2", "subtitle", "subcaption", "detail")
+        if not line1 and line2:
+            line1, line2 = line2, ""
+        if not line1:
+            line1 = code            # no text given: one bold line with the barcode value
+        elif not line2 and line1 != code:
+            line2 = code            # title given, no line 2: show the barcode value underneath
+        if line2 == line1:
+            line2 = ""
+    if code and len(code) > 80:
+        raise BadInput("Barcode value is too long (max 80 characters).")
+    for t in (line1, line2):
+        if len(t) > MAX_TEXT:
+            raise BadInput(f"Text is too long (max {MAX_TEXT} characters per line).")
+    return {
+        "template": template,
+        "code": code if template == "asset-tag" else line1,
+        "barcode": code,
+        "width_mm": width,
+        "type": btype,
+        "text": None,
+        "no_text": False,
+        "line1": line1,
+        "line2": line2,
+        "quiet_mm": _num(src, quiet_key, DEFAULTS["quiet_mm"], 1.0, 20.0),
+        "module_mm": _num(src, "module_mm", DEFAULTS["module_mm"], 0.1, 1.0),
+        "length_mm": _num(src, len_key, None, 5.0, 300.0),
+        "dry_run": _bool(src.get("dry_run", False)),
     }
 
 
 def render(job: dict):
+    template = job.get("template", "barcode")
     try:
-        label = dl.render_label(job["code"], job["type"], job["width_mm"], job["length_mm"],
+        if template == "bold-text":
+            label = dl.render_bold_text(job["line1"], job["width_mm"], job["length_mm"], quiet_mm=job["quiet_mm"])
+        elif template == "bold-text-caption":
+            label = dl.render_bold_text_caption(job["line1"], job["line2"], job["width_mm"], job["length_mm"],
+                                                quiet_mm=job["quiet_mm"])
+        elif template == "asset-tag":
+            label = dl.render_asset_tag(job["barcode"], job["type"], job["line1"], job["line2"], job["width_mm"],
+                                        job["length_mm"], quiet_mm=job["quiet_mm"], module_mm=job["module_mm"])
+        else:
+            label = dl.render_label(job["code"], job["type"], job["width_mm"], job["length_mm"],
                                 job["text"], not job["no_text"],
                                 quiet_mm=job["quiet_mm"], module_mm=job["module_mm"])
     except BadInput:
@@ -115,6 +230,7 @@ def render(job: dict):
         raise BadInput(f"Cannot make a {job['type']} barcode from '{job['code']}': {exc}")
     lines = label.size[1]
     info = {
+        "template": template,
         "width_mm": job["width_mm"],
         "dots_across": label.size[0],
         "lines": lines,
@@ -132,6 +248,13 @@ def png_bytes(label, width_mm: int) -> bytes:
     return buf.getvalue()
 
 
+def parse_template_safe(v) -> str:
+    try:
+        return parse_template({"template": v})
+    except BadInput:
+        return "barcode"
+
+
 def form_values(src=None) -> dict:
     src = src or {}
     g = lambda k, d="": src.get(k, d) if hasattr(src, "get") else d
@@ -139,7 +262,11 @@ def form_values(src=None) -> dict:
         "code": g("code"),
         "width_mm": int(g("width_mm") or 24) if str(g("width_mm") or "24").isdigit() else 24,
         "type": g("type") or "code128",
-        "text": g("text"),
+        "text": g("text") or (g("maintext") if parse_template_safe(g("template")) in ("bold-text", "bold-text-caption") else ""),
+        "template": parse_template_safe(g("template")),
+        "caption": g("caption"),
+        "title": g("title"),
+        "line2": g("line2"),
         "no_text": _bool(g("no_text", False)),
         "quiet_mm": g("quiet_mm") or "2.0",
         "module_mm": g("module_mm") or "0.25",
@@ -166,7 +293,7 @@ def do_print(job: dict, source: str):
 
 @app.context_processor
 def inject():
-    return {"nav_printer": state.printer(), "widths": WIDTHS, "types": TYPES, "app_meta": APP_META}
+    return {"nav_printer": state.printer(), "widths": WIDTHS, "types": TYPES, "templates": TEMPLATES, "template_labels": TEMPLATE_LABELS, "app_meta": APP_META}
 
 
 # --- Print page ---------------------------------------------------------------
@@ -225,7 +352,9 @@ def print_page():
             return jsonify(ok=False, message=ctx["error"], category="danger"), 400
         if ctx["result"]:
             inf = ctx["result"]["info"]
-            msg = f"Printed {ctx['form']['code']}: {inf['length_mm']} mm long on {inf['width_mm']} mm tape."
+            what = ctx['form']['code'] or job.get("line1", "")
+            tpl = "" if job.get("template", "barcode") == "barcode" else f" ({TEMPLATE_LABELS[job['template']]})"
+            msg = f"Printed {what}{tpl}: {inf['length_mm']} mm long on {inf['width_mm']} mm tape."
             return jsonify(ok=True, message=msg, category="success", info=inf)
         return jsonify(ok=True, message="Preview updated.", category="info")
     ctx["recent"] = runlog.recent(10)
@@ -245,6 +374,7 @@ def preview():
     resp.headers["X-Label-Length-Mm"] = str(info["length_mm"])
     resp.headers["X-Label-Lines"] = str(info["lines"])
     resp.headers["X-Label-Dots"] = str(info["dots_across"])
+    resp.headers["X-Label-Template"] = info["template"]
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -414,6 +544,221 @@ def api_key_revoke():
     return redirect(url_for("api_page"))
 
 
+# --- Dashboard ----------------------------------------------------------------
+DASH_RANGES = (("24h", "24h"), ("7d", "7d"), ("30d", "30d"), ("all", "All"))
+DASH_RANGE_TEXT = {"24h": "last 24 hours, hourly", "7d": "last 7 days, daily",
+                   "30d": "last 30 days, daily", "all": "all time"}
+TEMPLATE_ORDER = ("barcode", "bold-text", "bold-text-caption", "asset-tag")
+
+
+def _dash_time(e):
+    try:
+        return datetime.datetime.strptime(str(e.get("time", ""))[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def _dash_len(e) -> float:
+    try:
+        return float(e.get("length_mm") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _dash_width(e):
+    try:
+        return int(float(e.get("width_mm")))
+    except (TypeError, ValueError):
+        return None
+
+
+def _dash_template(e) -> str:
+    raw = str(e.get("template") or "barcode").strip().lower().replace("_", "-").replace(" ", "-")
+    return TEMPLATE_ALIASES.get(raw, raw) or "barcode"
+
+
+def _dash_completed(e) -> bool:
+    return bool(e.get("ok")) and not bool(e.get("dry_run"))
+
+
+def _fmt_mm(mm: float) -> str:
+    return f"{mm:,.0f} mm" if abs(mm - round(mm)) < 0.05 else f"{mm:,.1f} mm"
+
+
+def _axis_max(v: float, integer: bool) -> float:
+    """Round the top of the y axis up so the 4 grid steps are tidy numbers."""
+    if v <= 0:
+        return 4.0 if integer else 10.0
+    raw = v / 4.0
+    if integer:
+        step = max(1, math.ceil(raw))
+    else:
+        mag = 10 ** math.floor(math.log10(raw)) if raw > 0 else 1
+        step = mag * 10
+        for m in (1, 2, 2.5, 5, 10):
+            if m * mag >= raw:
+                step = m * mag
+                break
+    return step * 4
+
+
+def _dash_series(done: list, rng: str, now: datetime.datetime) -> dict:
+    """Bucket completed prints (time, length) for the chosen range, zero-filling empty buckets."""
+    hourly = rng == "24h"
+    today = now.date()
+    if hourly:
+        end = now.replace(minute=0, second=0, microsecond=0)
+        cutoff = now - datetime.timedelta(hours=24)
+        first = cutoff.replace(minute=0, second=0, microsecond=0)
+        n_hours = int((end - first).total_seconds() // 3600) + 1
+        keys = [first + datetime.timedelta(hours=i) for i in range(n_hours)]
+        bucket_of = lambda t: t.replace(minute=0, second=0, microsecond=0)
+    else:
+        if rng == "7d":
+            start = today - datetime.timedelta(days=6)
+        elif rng == "30d":
+            start = today - datetime.timedelta(days=29)
+        else:
+            stamps = [t.date() for t, _ in done]
+            start = min(stamps) if stamps else today
+            start = max(start, today - datetime.timedelta(days=365))
+        keys = [start + datetime.timedelta(days=i) for i in range((today - start).days + 1)]
+        cutoff = None
+        bucket_of = lambda t: t.date()
+    counts = {k: 0 for k in keys}
+    lengths = {k: 0.0 for k in keys}
+    in_range = 0
+    for t, ln in done:
+        if hourly and t < cutoff:
+            continue
+        k = bucket_of(t)
+        if k in counts:
+            counts[k] += 1
+            lengths[k] += ln
+            in_range += 1
+    if hourly:
+        labels = [k.strftime("%H:%M") for k in keys]
+        titles = [k.strftime("%a %d %b %H:%M") + "\u2013" + (k + datetime.timedelta(hours=1)).strftime("%H:%M") for k in keys]
+    else:
+        labels = [k.strftime("%d %b") for k in keys]
+        titles = [k.strftime("%a %d %b %Y") for k in keys]
+    return {"labels": labels, "titles": titles,
+            "prints": [counts[k] for k in keys],
+            "length": [round(lengths[k], 1) for k in keys],
+            "in_range": in_range,
+            "bucket": "hour" if hourly else "day"}
+
+
+def _dash_chart(labels, titles, values, kind: str) -> dict:
+    """Pre-compute SVG geometry (viewBox 0 0 640 260) so the chart renders without any JS library."""
+    W, H, L, R, T, B = 640, 260, 58, 22, 14, 40
+    iw, ih = W - L - R, H - T - B
+    integer = kind == "bars"
+    ymax = _axis_max(max(values) if values else 0, integer)
+    n = max(1, len(values))
+    base = T + ih
+
+    def y(v):
+        return round(base - (v / ymax) * ih, 1)
+
+    grid = []
+    for g in range(5):
+        v = ymax * g / 4
+        grid.append({"y": y(v), "label": f"{v:,.0f}" if (integer or abs(v - round(v)) < 0.01) else f"{v:,.1f}"})
+    tick_at = 1 if n <= 8 else math.ceil(n / (8 if n <= 31 else 10))
+    slot = iw / n
+    bars, pts, ticks = [], [], []
+    tick_idx = [i for i in range(n) if i % tick_at == 0]
+    if tick_idx[-1] != n - 1:
+        if (n - 1) - tick_idx[-1] < tick_at * 0.6:
+            tick_idx[-1] = n - 1
+        else:
+            tick_idx.append(n - 1)
+    for i, v in enumerate(values):
+        cx = round(L + slot * (i + 0.5), 1) if kind == "bars" else round(L + (iw / 2 if n == 1 else i * iw / (n - 1)), 1)
+        if kind == "bars":
+            bw = round(max(2.0, min(30.0, slot * 0.62)), 1)
+            top = y(v)
+            bars.append({"x": round(cx - bw / 2, 1), "y": top, "w": bw, "h": round(base - top, 1),
+                         "v": v, "title": f"{titles[i]}: {v} print{'' if v == 1 else 's'}"})
+        else:
+            pts.append({"x": cx, "y": y(v), "v": v, "title": f"{titles[i]}: {_fmt_mm(v)}"})
+        if i in tick_idx:
+            ticks.append({"x": cx, "label": labels[i]})
+    line = " ".join(f"{p['x']},{p['y']}" for p in pts)
+    area = ""
+    if pts:
+        area = f"M{pts[0]['x']},{base} " + " ".join(f"L{p['x']},{p['y']}" for p in pts) + f" L{pts[-1]['x']},{base} Z"
+    return {"w": W, "h": H, "left": L, "right": W - R, "base": base, "grid": grid, "ticks": ticks,
+            "bars": bars, "points": pts, "line": line, "area": area, "kind": kind}
+
+
+def dashboard_stats(entries: list, rng: str, now: datetime.datetime | None = None) -> dict:
+    now = now or datetime.datetime.now()
+    if rng not in dict(DASH_RANGES):
+        rng = "7d"
+    done, dry, errors = [], 0, 0
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        if not e.get("ok"):
+            errors += 1
+        elif e.get("dry_run"):
+            dry += 1
+        else:
+            done.append(e)
+    total = len(done)
+    total_len = sum(_dash_len(e) for e in done)
+    widths = []
+    for w in WIDTHS:
+        rows = [e for e in done if _dash_width(e) == w]
+        wl = sum(_dash_len(e) for e in rows)
+        widths.append({"width": w, "count": len(rows), "length": wl, "length_text": _fmt_mm(wl)})
+    other_w = sum(1 for e in done if _dash_width(e) not in WIDTHS)
+    tpls = []
+    for t in TEMPLATE_ORDER:
+        rows = [e for e in done if _dash_template(e) == t]
+        tl = sum(_dash_len(e) for e in rows)
+        tpls.append({"key": t, "label": TEMPLATE_LABELS.get(t, t), "count": len(rows),
+                     "share": round(100 * len(rows) / total) if total else 0,
+                     "length_text": _fmt_mm(tl)})
+    other_t = sum(1 for e in done if _dash_template(e) not in TEMPLATE_ORDER)
+    timed = [(t, _dash_len(e)) for e in done for t in [_dash_time(e)] if t is not None]
+    series = _dash_series(timed, rng, now)
+    if rng == "all":
+        series_text = "all time, daily"
+        if series["labels"] and len(series["labels"]) >= 366:
+            series_text = "last 12 months, daily"
+    else:
+        series_text = DASH_RANGE_TEXT[rng]
+    excluded = []
+    if dry:
+        excluded.append(f"{dry} dry run{'' if dry == 1 else 's'}")
+    if errors:
+        excluded.append(f"{errors} error{'' if errors == 1 else 's'}")
+    return {
+        "range": rng, "ranges": DASH_RANGES, "range_text": series_text,
+        "total": total, "logged": len(entries),
+        "total_length": total_len,
+        "total_length_m": total_len >= 1000,
+        "total_length_text": _fmt_mm(total_len),
+        "avg_length": (total_len / total) if total else None,
+        "widths": widths, "other_widths": other_w,
+        "templates": tpls, "other_templates": other_t,
+        "excluded": " / ".join(excluded),
+        "series": series,
+        "chart_prints": _dash_chart(series["labels"], series["titles"], series["prints"], "bars"),
+        "chart_length": _dash_chart(series["labels"], series["titles"], series["length"], "line"),
+        "keep": runlog.KEEP,
+    }
+
+
+@app.route("/dashboard")
+def dashboard():
+    stats = dashboard_stats(runlog.recent(), request.args.get("range", "7d"))
+    return render_template("dashboard.html", page="dashboard", d=stats)
+
+
 # --- Running log --------------------------------------------------------------
 @app.route("/logs")
 def logs():
@@ -503,9 +848,14 @@ def api_print():
     if not job["dry_run"]:
         runlog.add("API", dict(job, length_mm=info["length_mm"]), True, "printed",
                    int(round((time.monotonic() - t0) * 1000)))
-    return jsonify(ok=True, dry_run=job["dry_run"], code=job["code"], type=job["type"],
-                   caption=None if job["no_text"] else (job["text"] or job["code"]),
-                   label=info, printer=reply)
+    out = dict(ok=True, dry_run=job["dry_run"], code=job["code"], type=job["type"],
+               caption=None if job["no_text"] else (job["text"] or job["code"]),
+               label=info, printer=reply)
+    if job.get("template", "barcode") != "barcode":
+        out.update(template=job["template"], line1=job["line1"], line2=job["line2"] or None)
+        if job["template"] != "asset-tag":
+            out["caption"] = job["line2"] or None
+    return jsonify(**out)
 
 
 if __name__ == "__main__":

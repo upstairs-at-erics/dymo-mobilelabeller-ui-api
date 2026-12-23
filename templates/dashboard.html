@@ -1,0 +1,113 @@
+{% extends 'base.html' %}
+{% block title %}Dashboard · Barcode Labeller{% endblock %}
+{% block extra_head %}
+<style>
+  .dash-tile { min-height: 100%; }
+  .dash-value { font-size: 1.6rem; line-height: 1.15; font-weight: 700; }
+  .dash-chart { width: 100%; height: auto; display: block; }
+  .dash-chart .bar { fill: #4d8dff; }
+  .dash-chart .bar:hover { fill: #8fb3ff; }
+  .dash-chart .ln { fill: none; stroke: #20c997; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .dash-chart .ar { fill: #20c997; opacity: .15; }
+  .dash-chart .pt { fill: #20c997; stroke: #16243d; stroke-width: 1.5; }
+  .dash-empty { min-height: 180px; }
+  @media (max-width: 575.98px) { .dash-value { font-size: 1.3rem; } }
+</style>
+{% endblock %}
+{% block body %}
+{% macro tile(label, value, sub='', accent='') %}
+<div class="col">
+  <div class="panel-card dash-tile px-3 py-2" {% if accent %}style="border-left-color: {{ accent }}"{% endif %}>
+    <div class="panel-label">{{ label }}</div>
+    <div class="dash-value font-monospace">{{ value }}</div>
+    <div class="small text-light opacity-75" style="min-height: 1.25em">{{ sub }}</div>
+  </div>
+</div>
+{% endmacro %}
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+  <h1 class="h5 mb-0">Dashboard</h1>
+  <span class="small text-muted ms-auto">Completed prints only{% if d.excluded %} · excluding {{ d.excluded }}{% endif %}{% if d.logged >= d.keep %} · last {{ d.keep }} logged jobs{% endif %}</span>
+</div>
+
+<div class="row g-2 row-cols-3 mb-2">
+  {{ tile('Total prints', '{:,}'.format(d.total), 'labels printed') }}
+  {% if d.total_length_m %}
+    {{ tile('Total length', '%.2f m'|format(d.total_length / 1000), '{:,.0f} mm'.format(d.total_length), '#20c997') }}
+  {% else %}
+    {{ tile('Total length', d.total_length_text, 'tape used', '#20c997') }}
+  {% endif %}
+  {{ tile('Average label length', ('%.1f mm'|format(d.avg_length)) if d.avg_length is not none else '—', 'per print', '#fd7e14') }}
+</div>
+
+<div class="panel-label mb-1">Prints by tape width</div>
+<div class="row g-2 row-cols-3 row-cols-md-5 mb-2">
+  {% for w in d.widths %}
+    {{ tile(w.width ~ ' mm', w.count, (w.length_text if w.count else 'no prints'), '#e83e8c') }}
+  {% endfor %}
+</div>
+{% if d.other_widths %}<p class="small text-muted mb-2">{{ d.other_widths }} print{{ '' if d.other_widths == 1 else 's' }} on another tape width.</p>{% endif %}
+
+<div class="panel-label mb-1">Prints by template</div>
+<div class="row g-2 row-cols-2 row-cols-md-4 mb-3">
+  {% for t in d.templates %}
+    {{ tile(t.label, t.count, ((t.share ~ '% · ' ~ t.length_text) if t.count else 'no prints'), '#ffc107') }}
+  {% endfor %}
+</div>
+{% if d.other_templates %}<p class="small text-muted mb-2">{{ d.other_templates }} print{{ '' if d.other_templates == 1 else 's' }} with another template.</p>{% endif %}
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+  <span class="panel-label">Over time</span>
+  <span class="small text-muted">{{ d.range_text }} · {{ d.series.in_range }} print{{ '' if d.series.in_range == 1 else 's' }}</span>
+  <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Timeframe">
+    {% for key, label in d.ranges %}
+    <a href="/dashboard?range={{ key }}" class="btn {{ 'btn-primary' if d.range == key else 'btn-outline-secondary' }}" {% if d.range == key %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </div>
+</div>
+
+{% macro chart_card(title, c, sub) %}
+<div class="col-md-6">
+  <div class="card bg-body-tertiary border-secondary-subtle rounded-4 shadow-sm overflow-hidden h-100">
+    <div class="card-header bg-transparent border-secondary-subtle py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <h2 class="h6 fw-bold mb-0">{{ title }}</h2>
+      <span class="small text-body-secondary">{{ sub }}</span>
+    </div>
+    <div class="card-body px-2 py-2">
+      {% if not d.series.in_range %}
+      <div class="dash-empty d-flex align-items-center justify-content-center text-muted small text-center px-3">
+        {% if d.total %}No prints in this timeframe. Try a longer one.{% else %}No prints yet. Labels printed from the Print page or the API will show up here.{% endif %}
+      </div>
+      {% else %}
+      <svg class="dash-chart" viewBox="0 0 {{ c.w }} {{ c.h }}" role="img" aria-label="{{ title }}">
+        {% for g in c.grid %}
+        <line x1="{{ c.left }}" y1="{{ g.y }}" x2="{{ c.right }}" y2="{{ g.y }}" stroke="#2b4470" stroke-width="1"></line>
+        <text x="{{ c.left - 8 }}" y="{{ g.y + 4 }}" fill="#8fb3ff" font-size="11" text-anchor="end">{{ g.label }}</text>
+        {% endfor %}
+        {% if c.kind == 'bars' %}
+          {% for b in c.bars %}{% if b.v %}
+          <rect class="bar" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="2"><title>{{ b.title }}</title></rect>
+          {% endif %}{% endfor %}
+        {% else %}
+          <path class="ar" d="{{ c.area }}"></path>
+          {% if c.points|length > 1 %}<polyline class="ln" points="{{ c.line }}"></polyline>{% endif %}
+          {% for p in c.points %}
+          <circle class="pt" cx="{{ p.x }}" cy="{{ p.y }}" r="{{ 3.5 if p.v else 2 }}" {% if not p.v %}opacity=".45"{% endif %}><title>{{ p.title }}</title></circle>
+          {% endfor %}
+        {% endif %}
+        {% for t in c.ticks %}
+        <text x="{{ t.x }}" y="{{ c.h - 14 }}" fill="#8fb3ff" font-size="11" text-anchor="middle">{{ t.label }}</text>
+        {% endfor %}
+      </svg>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endmacro %}
+
+<div class="row g-2 mb-3">
+  {{ chart_card('Prints over time', d.chart_prints, 'per ' ~ d.series.bucket) }}
+  {{ chart_card('Length over time (mm)', d.chart_length, 'mm per ' ~ d.series.bucket) }}
+</div>
+{% endblock %}
+

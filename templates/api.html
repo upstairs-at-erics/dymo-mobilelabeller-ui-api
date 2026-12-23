@@ -6,14 +6,14 @@
 <div class="panel-card p-3 mb-3">
   <div class="panel-label mb-1">API key</div>
   {% if key %}
-    <div class="input-group mb-2" style="max-width: 40rem;">
+    <div class="input-group input-group-sm mb-2" style="max-width: 40rem;">
       <input class="form-control font-monospace" id="keyVal" type="password" value="{{ key }}" readonly>
       <button class="btn btn-outline-secondary" type="button" id="showKey">Show</button>
       <button class="btn btn-outline-info" type="button" data-copy="keyVal">Copy</button>
     </div>
-    <p class="small text-muted">Give this key to the sending system. It is stored in <span class="font-monospace">data/state.json</span>.</p>
+    <p class="small text-muted mb-2">Give this key to the sending system. It is stored in <span class="font-monospace">data/state.json</span>.</p>
   {% else %}
-    <p class="text-muted">No API key yet. The print API refuses every request until you generate one.</p>
+    <p class="text-muted mb-2">No API key yet. The print API refuses every request until you generate one.</p>
   {% endif %}
   <div class="d-flex gap-2">
     <form method="post" action="/api/key/generate" {% if key %}onsubmit="return confirm('Generate a new key? The current key will stop working.');"{% endif %}>
@@ -27,19 +27,112 @@
   </div>
 </div>
 
-<h2 class="h6">Send a barcode to print</h2>
-<pre class="panel-card p-3"><code id="curlPrint">curl -X POST http://{{ host }}/api/print \
+<h2 class="h6 mb-2">Examples</h2>
+<div class="panel-card p-3 mb-3">
+  <ul class="nav nav-tabs nav-tabs-sm mb-3" id="apiExampleTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link active py-1 px-2 small" id="tab-barcode" data-bs-toggle="tab" data-bs-target="#pane-barcode" type="button" role="tab" aria-controls="pane-barcode" aria-selected="true">Barcode</button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link py-1 px-2 small" id="tab-bold" data-bs-toggle="tab" data-bs-target="#pane-bold" type="button" role="tab" aria-controls="pane-bold" aria-selected="false">Bold text</button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link py-1 px-2 small" id="tab-bold-cap" data-bs-toggle="tab" data-bs-target="#pane-bold-cap" type="button" role="tab" aria-controls="pane-bold-cap" aria-selected="false">Bold + caption</button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link py-1 px-2 small" id="tab-asset" data-bs-toggle="tab" data-bs-target="#pane-asset" type="button" role="tab" aria-controls="pane-asset" aria-selected="false">Asset tag</button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link py-1 px-2 small" id="tab-preview" data-bs-toggle="tab" data-bs-target="#pane-preview" type="button" role="tab" aria-controls="pane-preview" aria-selected="false">Preview</button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link py-1 px-2 small" id="tab-status" data-bs-toggle="tab" data-bs-target="#pane-status" type="button" role="tab" aria-controls="pane-status" aria-selected="false">Printer status</button>
+    </li>
+  </ul>
+
+  <div class="tab-content" id="apiExampleTabContent">
+    <div class="tab-pane fade show active" id="pane-barcode" role="tabpanel" aria-labelledby="tab-barcode">
+      <div class="small text-muted mb-2">Default barcode label (<span class="font-monospace">POST /api/print</span> — <span class="font-monospace">template</span> optional)</div>
+      <pre class="mb-2"><code id="curlPrint">curl -X POST http://{{ host }}/api/print \
   -H "X-API-Key: {{ key or '&lt;API key&gt;' }}" \
   -H "Content-Type: application/json" \
   -d '{"code": "TEST-1234", "caption": "Shelf A1", "width_mm": 24, "type": "code128", "quiet_mm": 2.0}'</code></pre>
-<button class="btn btn-sm btn-outline-info mb-3" type="button" data-copy="curlPrint">Copy</button>
+      <button class="btn btn-sm btn-outline-info" type="button" data-copy="curlPrint">Copy</button>
+    </div>
 
-<h2 class="h6">Check the printer</h2>
-<pre class="panel-card p-3"><code id="curlStatus">curl http://{{ host }}/api/status -H "Authorization: Bearer {{ key or '&lt;API key&gt;' }}"</code></pre>
+    <div class="tab-pane fade" id="pane-bold" role="tabpanel" aria-labelledby="tab-bold">
+      <div class="small text-muted mb-2">Bold text only (<span class="font-monospace">"template": "bold-text"</span>)</div>
+      <pre class="mb-2"><code id="curlBold">curl -X POST http://{{ host }}/api/print \
+  -H "X-API-Key: {{ key or '&lt;API key&gt;' }}" \
+  -H "Content-Type: application/json" \
+  -d '{"template": "bold-text", "text": "FLOUR", "width_mm": 24}'</code></pre>
+      <button class="btn btn-sm btn-outline-info" type="button" data-copy="curlBold">Copy</button>
+    </div>
 
-<table class="table table-sm">
-  <thead><tr><th>Field</th><th>Default</th><th>Meaning</th></tr></thead>
+    <div class="tab-pane fade" id="pane-bold-cap" role="tabpanel" aria-labelledby="tab-bold-cap">
+      <div class="small text-muted mb-2">Bold text + caption (<span class="font-monospace">"template": "bold-text-caption"</span>)</div>
+      <pre class="mb-2"><code id="curlBoldCap">curl -X POST http://{{ host }}/api/print \
+  -H "X-API-Key: {{ key or '&lt;API key&gt;' }}" \
+  -H "Content-Type: application/json" \
+  -d '{"template": "bold-text-caption", "text": "FLOUR", "caption": "Best before 2027", "width_mm": 12}'</code></pre>
+      <button class="btn btn-sm btn-outline-info" type="button" data-copy="curlBoldCap">Copy</button>
+    </div>
+
+    <div class="tab-pane fade" id="pane-asset" role="tabpanel" aria-labelledby="tab-asset">
+      <div class="small text-muted mb-2">Asset tag (<span class="font-monospace">"template": "asset-tag"</span>)</div>
+      <pre class="mb-2"><code id="curlAsset">curl -X POST http://{{ host }}/api/print \
+  -H "X-API-Key: {{ key or '&lt;API key&gt;' }}" \
+  -H "Content-Type: application/json" \
+  -d '{"template": "asset-tag", "code": "AST-004521", "title": "LAPTOP 04", "line2": "IT Dept", "width_mm": 24}'</code></pre>
+      <button class="btn btn-sm btn-outline-info" type="button" data-copy="curlAsset">Copy</button>
+    </div>
+
+    <div class="tab-pane fade" id="pane-preview" role="tabpanel" aria-labelledby="tab-preview">
+      <div class="small text-muted mb-2">Render a PNG preview without printing (<span class="font-monospace">GET /preview</span>)</div>
+      <pre class="mb-2"><code id="curlPreview">curl -o preview.png "http://{{ host }}/preview?template=asset-tag&amp;code=AST-004521&amp;title=LAPTOP%2004&amp;width_mm=12"</code></pre>
+      <button class="btn btn-sm btn-outline-info" type="button" data-copy="curlPreview">Copy</button>
+    </div>
+
+    <div class="tab-pane fade" id="pane-status" role="tabpanel" aria-labelledby="tab-status">
+      <div class="small text-muted mb-2">Check the printer connection (<span class="font-monospace">GET /api/status</span>)</div>
+      <pre class="mb-2"><code id="curlStatus">curl http://{{ host }}/api/status \
+  -H "Authorization: Bearer {{ key or '&lt;API key&gt;' }}"</code></pre>
+      <button class="btn btn-sm btn-outline-info" type="button" data-copy="curlStatus">Copy</button>
+    </div>
+  </div>
+</div>
+
+<div class="card bg-body-tertiary border-secondary-subtle rounded-4 shadow-sm overflow-hidden mb-3">
+  <div class="card-header bg-transparent border-secondary-subtle py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h2 class="h6 fw-bold mb-0">Label templates</h2>
+  </div>
+  <div class="card-body px-4 py-4">
+    <p class="small mb-3">Add <span class="font-monospace">template</span> to choose the layout. Leave it out for the original barcode label, so existing callers keep working unchanged. Every template works on 24, 19, 12, 9 and 6 mm tape.</p>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr class="small text-body-secondary"><th>Template</th><th>Also accepted as</th><th>Content fields</th></tr></thead>
   <tbody>
+    <tr><td class="font-monospace">barcode</td><td>default, <span class="font-monospace">barcode-only</span>, <span class="font-monospace">barcode_only</span></td><td><span class="font-monospace">code</span> (or <span class="font-monospace">value</span>), optional <span class="font-monospace">caption</span> (or <span class="font-monospace">text</span>), <span class="font-monospace">type</span></td></tr>
+    <tr><td class="font-monospace">bold-text</td><td><span class="font-monospace">bold-text-only</span>, <span class="font-monospace">bold_text</span>, <span class="font-monospace">bold_text_only</span></td><td><span class="font-monospace">text</span> (or <span class="font-monospace">title</span>, <span class="font-monospace">data</span>, <span class="font-monospace">value</span>, <span class="font-monospace">code</span>)</td></tr>
+    <tr><td class="font-monospace">bold-text-caption</td><td><span class="font-monospace">bold_text_caption</span></td><td>line 1: <span class="font-monospace">text</span> (or <span class="font-monospace">title</span>, <span class="font-monospace">line1</span>); line 2: <span class="font-monospace">caption</span> (or <span class="font-monospace">line2</span>, <span class="font-monospace">subtitle</span>)</td></tr>
+    <tr><td class="font-monospace">asset-tag</td><td><span class="font-monospace">asset_tag</span></td><td>barcode: <span class="font-monospace">code</span> (or <span class="font-monospace">value</span>, <span class="font-monospace">data</span>); bold line 1: <span class="font-monospace">title</span> (or <span class="font-monospace">line1</span>, <span class="font-monospace">caption</span>); smaller line 2: <span class="font-monospace">line2</span> (or <span class="font-monospace">subtitle</span>, <span class="font-monospace">subcaption</span>, <span class="font-monospace">detail</span>). If line 2 is left out it shows the barcode value; if no text is given, line 1 is the barcode value in bold.</td></tr>
+  </tbody>
+      </table>
+    </div>
+    <p class="small text-muted mt-3 mb-0">Asset tag layout: on 24 and 19 mm tape the barcode is on top with the two text lines below; on 12, 9 and 6 mm the full-height barcode is on the left with the text stacked to its right. <span class="font-monospace">width_mm</span>, <span class="font-monospace">quiet_mm</span>, <span class="font-monospace">length_mm</span>, <span class="font-monospace">module_mm</span> and <span class="font-monospace">dry_run</span> work the same for every template. The response includes <span class="font-monospace">label.template</span>.</p>
+  </div>
+</div>
+
+<div class="card bg-body-tertiary border-secondary-subtle rounded-4 shadow-sm overflow-hidden mb-3">
+  <div class="card-header bg-transparent border-secondary-subtle py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h2 class="h6 fw-bold mb-0">Request fields</h2>
+  </div>
+  <div class="card-body px-4 py-4">
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr class="small text-body-secondary"><th>Field</th><th>Default</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td class="font-monospace">template</td><td>barcode</td><td>Label layout: barcode, bold-text, bold-text-caption or asset-tag (see Label templates above)</td></tr>
     <tr><td class="font-monospace">code</td><td>required</td><td>Barcode value (<span class="font-monospace">value</span> is also accepted)</td></tr>
     <tr><td class="font-monospace">caption</td><td>the barcode</td><td>Optional caption printed beside the barcode (<span class="font-monospace">text</span> also accepted)</td></tr>
     <tr><td class="font-monospace">no_text</td><td>false</td><td>Hide the caption (<span class="font-monospace">no_caption</span> also accepted)</td></tr>
@@ -50,8 +143,11 @@
     <tr><td class="font-monospace">module_mm</td><td>0.25</td><td>Narrowest bar width in mm</td></tr>
     <tr><td class="font-monospace">dry_run</td><td>false</td><td>Render and report the size without printing</td></tr>
   </tbody>
-</table>
-<p class="small text-muted">Send the key as <span class="font-monospace">X-API-Key</span> or <span class="font-monospace">Authorization: Bearer</span>. <span class="font-monospace">GET /api/health</span> needs no key.</p>
+      </table>
+    </div>
+    <p class="small text-muted mt-3 mb-0">Send the key as <span class="font-monospace">X-API-Key</span> or <span class="font-monospace">Authorization: Bearer</span>. <span class="font-monospace">GET /api/health</span> needs no key.</p>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -68,5 +164,22 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
     navigator.clipboard.writeText(text).then(function () { const t = b.textContent; b.textContent = "Copied"; setTimeout(function () { b.textContent = t; }, 1200); });
   });
 });
+if (typeof bootstrap === "undefined") {
+  document.querySelectorAll('#apiExampleTabs [data-bs-toggle="tab"]').forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.querySelectorAll("#apiExampleTabs .nav-link").forEach(function (t) {
+        t.classList.remove("active");
+        t.setAttribute("aria-selected", "false");
+      });
+      document.querySelectorAll("#apiExampleTabContent .tab-pane").forEach(function (p) {
+        p.classList.remove("show", "active");
+      });
+      btn.classList.add("active");
+      btn.setAttribute("aria-selected", "true");
+      const pane = document.querySelector(btn.getAttribute("data-bs-target"));
+      if (pane) pane.classList.add("show", "active");
+    });
+  });
+}
 </script>
 {% endblock %}

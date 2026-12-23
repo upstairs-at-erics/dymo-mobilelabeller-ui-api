@@ -87,6 +87,7 @@ def add(source: str, job: dict, ok: bool, result: str, ms: int | None) -> dict:
             "source": source,
             "code": job.get("code", ""),
             "type": job.get("type", ""),
+            "template": job.get("template") or "barcode",
             "width_mm": job.get("width_mm"),
             "length_mm": job.get("length_mm"),
             "dry_run": bool(job.get("dry_run")),
@@ -130,7 +131,7 @@ def sse():
         yield ": connected\n\n"
         while True:
             try:
-                yield "data: " + q.get(timeout=20) + "\n\n"
+                yield "data: " + q.get(timeout=2) + "\n\n"
             except queue.Empty:
                 yield ": ping\n\n"
     finally:
