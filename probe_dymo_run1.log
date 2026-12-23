@@ -1,0 +1,11 @@
+DYMO MobileLabeler F8:5A:00:00:58:01 - read-only probe
+
+=== Channel 2 (MLS CmdPort) ===
+  connected in 1.4s
+  spontaneous data (3s listen): (nothing)
+  ESC A (1b 41) -> 28 bytes | hex: 00 00 00 00 00 00 00 01 00 00 08 01 00 00 00 00 00 00 00 00 11 04 04 00 00 00 00 07 | ascii: ............................
+  ESC V (1b 56) -> 10 bytes | hex: 01 00 00 00 03 00 00 00 09 10 | ascii: ..........
+  ESC @ + ESC A (1b 40 1b 41) -> (nothing)
+
+=== Channel 3 (MLS DataPort) ===
+  connect FAILED after 15.0s: timed out
